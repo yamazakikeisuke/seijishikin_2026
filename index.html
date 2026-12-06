@@ -185,7 +185,10 @@ const adj = nodes.map(() => []);
 edges.forEach(e => { adj[e.s].push(e.i); adj[e.t].push(e.i); });
 const flow = nodes.map(() => 0);
 edges.forEach(e => { flow[e.s] += e.amount; flow[e.t] += e.amount; });
-const norm = s => s.normalize('NFKC').replace(/\s/g, '').replace(/株式会社|有限会社|\(株\)|一般社団法人|一般財団法人/g, '');
+// OCR often reads katakana カ/エ as the look-alike kanji 力/工 (e.g. カエカ -> 力エ力 / 力工力).
+// Fold both sides of every comparison to the katakana so either spelling finds the other.
+const lookalike = s => s.replace(/力/g, 'カ').replace(/工/g, 'エ');
+const norm = s => lookalike(s.normalize('NFKC')).replace(/\s/g, '').replace(/株式会社|有限会社|\(株\)|一般社団法人|一般財団法人/g, '');
 const keys = nodes.map(n => norm(n.label));
 
 const box = (id, map, note) => $(id).innerHTML = Object.entries(map).map(([k, c]) =>
@@ -426,7 +429,7 @@ function loadSearch() {
 }
 let pendingSearch = null;
 const str = i => S.strs[i];
-const fold = s => s.normalize('NFKC').toLowerCase().replace(/\s/g, '');
+const fold = s => lookalike(s.normalize('NFKC')).toLowerCase().replace(/\s/g, '');
 function buildText() {
   // One searchable string per row: the reporting body, counterparty, purpose, address, occupation, note.
   const n = C.org.length; text = new Array(n);
