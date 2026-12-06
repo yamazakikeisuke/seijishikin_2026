@@ -542,6 +542,7 @@ function render(ms) {
         <td class="n">${C.amount[i] >= 0 ? C.amount[i].toLocaleString() : ''}</td><td>${esc(str(C.date[i]))}</td>
         <td class="txt">${esc(str(C.purpose[i]))}</td><td class="addr">${esc(str(C.addr[i]))}</td><td>${esc(str(C.occ[i]))}</td>
         <td class="txt">${esc(str(C.note[i]))}</td><td>${doubt(i) ? '<span class="bad" title="1億円超でそのページの小計と合わない。合計から除外">除外</span>'
+          : C.sure[i] === 2 ? '<span class="muted" title="OCRで小計と合わなかったページを、画像から読み直した行。明細の合計は小計と一致">再読</span>'
           : C.sure[i] ? '' : '<span class="warn" title="そのページの小計と合わない">要確認</span>'}</td>
         <td><a href="${G.docs[C.doc[i]]}#page=${C.page[i]}" target="_blank">PDF p.${C.page[i]}</a></td></tr>`).join('') + '</table>';
     body = `<div class="pager"><button id="pPrev" ${page ? '' : 'disabled'}>前へ</button>
@@ -579,7 +580,7 @@ function csv() {
   for (const i of sorted()) {
     lines.push([ORG[C.org[i]][0], ORG[C.org[i]][1], 'その' + C.form[i], str(C.kind[i]), str(C.name[i]), C.person[i] ? '個人' : '',
                 C.amount[i] >= 0 ? C.amount[i] : '', str(C.date[i]), str(C.purpose[i]), str(C.addr[i]), str(C.occ[i]),
-                str(C.note[i]), C.sure[i] ? '済' : '要確認', G.docs[C.doc[i]] + '#page=' + C.page[i]].map(q).join(','));
+                str(C.note[i]), C.sure[i] === 2 ? '再読' : C.sure[i] ? '済' : '要確認', G.docs[C.doc[i]] + '#page=' + C.page[i]].map(q).join(','));
   }
   const blob = new Blob(['﻿' + lines.join('\r\n')], {type: 'text/csv'});
   const a = document.createElement('a');
