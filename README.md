@@ -2,7 +2,7 @@
 
 総務省が公表した令和7年分の政治資金収支報告書（PDF）をOCRで読み取り、明細を検索したり、団体どうしのお金の流れを図で見たりできるようにしたページです。
 
-**▶ ページを開く：[https://github.com/yamazakikeisuke/seijishikin_2026](https://github.com/yamazakikeisuke/seijishikin_2026)**
+**▶ ページを開く：[https://github.com/yamazakikeisuke/seijishikin_2026](https://yamazakikeisuke.github.io/seijishikin_2026/)**
 
 > **ご注意**
 > 機械で読み取ったデータのため、金額・名前・日付に読み違いがあります。報道や調査に使うときは、各行の「PDF」リンクから総務省が公表した原本を開き、必ず確かめてください。
