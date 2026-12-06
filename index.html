@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>政治資金DB（令和7年分・総務大臣届出分）試作</title>
+<script src="https://cdn.jsdelivr.net/npm/cytoscape@3/dist/cytoscape.min.js"></script>
+<script src="data.js"></script>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --line:#ddd; --text:#222; --sub:#666; --accent:#1f5fbf; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:13px/1.5 "Yu Gothic UI","Meiryo",sans-serif; color:var(--text); background:var(--bg);
+         display:flex; flex-direction:column; }
+  header { padding:6px 14px 0; border-bottom:1px solid var(--line); background:var(--panel); }
+  header .top { display:flex; align-items:baseline; gap:14px; }
+  header h1 { font-size:15px; margin:0; white-space:nowrap; }
+  header .note { color:var(--sub); font-size:12px; }
+  .tabs { display:flex; gap:2px; margin-top:6px; }
+  .tabs button { border:1px solid var(--line); border-bottom:none; border-radius:6px 6px 0 0; background:#f0f0ee;
+                 padding:5px 16px; font-weight:600; color:var(--sub); }
+  .tabs button.on { background:var(--bg); color:var(--text); position:relative; top:1px; }
+  .view { flex:1; min-height:0; display:none; }
+  .view.on { display:grid; }
+  #vGraph { grid-template-columns:270px 1fr 380px; }
+  #vSearch { grid-template-columns:270px 1fr; }
+  aside, #detail { background:var(--panel); overflow:auto; padding:10px 12px; }
+  aside { border-right:1px solid var(--line); }
+  #detail { border-left:1px solid var(--line); }
+  #cy { min-width:0; min-height:0; }
+  #results { overflow:auto; padding:10px 14px; min-width:0; }
+  h2 { font-size:12px; color:var(--sub); margin:14px 0 4px; font-weight:600; }
+  input[type=text], input[type=number], input[type=date] { width:100%; padding:5px 7px; border:1px solid #bbb;
+    border-radius:4px; font:inherit; }
+  select { font:inherit; }
+  label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .row2 { display:flex; gap:6px; align-items:center; } .row2 input { min-width:0; }
+  .sw { width:12px; height:12px; border-radius:2px; display:inline-block; flex:none; }
+  #sugg { border:1px solid var(--line); border-top:none; max-height:260px; overflow:auto; display:none; }
+  #sugg div { padding:4px 8px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  #sugg div span { flex:1; }
+  #sugg button { padding:0 6px; font-size:11px; }
+  #sugg div:hover, #sugg div.on { background:#eef3fb; }
+  #sugg small, .muted { color:var(--sub); }
+  .chips span { display:inline-flex; gap:4px; align-items:center; background:#eef3fb; border-radius:10px;
+                padding:1px 8px; margin:2px 4px 2px 0; }
+  .chips b { cursor:pointer; color:var(--sub); font-weight:normal; }
+  button { font:inherit; padding:4px 10px; border:1px solid #bbb; background:#fff; border-radius:4px; cursor:pointer; }
+  button:hover { background:#f0f0f0; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  table { border-collapse:collapse; width:100%; }
+  td, th { padding:3px 5px; border-bottom:1px solid #eee; text-align:left; vertical-align:top; }
+  th { background:#fafafa; position:sticky; top:0; z-index:1; }
+  td.n, th.n { text-align:right; white-space:nowrap; }
+  tr.link { cursor:pointer; } tr.link:hover { background:#f4f7fc; }
+  a.go { color:var(--accent); cursor:pointer; text-decoration:none; } a.go:hover { text-decoration:underline; }
+  .warn { color:#b25e00; } .bad { color:#b00020; }
+  .big { font-size:15px; font-weight:600; }
+  #status { color:var(--sub); font-size:12px; margin-top:8px; }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .seg button { border-radius:0; margin-left:-1px; } .seg button.on { background:#e7eefb; font-weight:600; }
+  .seg button:first-child { border-radius:4px 0 0 4px; } .seg button:last-child { border-radius:0 4px 4px 0; }
+  #sTable td.addr { max-width:220px; } #sTable td.txt { max-width:220px; }
+  .pager { display:flex; gap:6px; align-items:center; margin:8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>政治資金DB（令和7年分・総務大臣届出分）</h1>
+    <span class="note">OCRで読み取った明細から作った試作です。金額・名前には読み違いがあります。必ず元のPDFで確かめてください。</span>
+  </div>
+  <div class="tabs"><button data-tab="vSearch" class="on">明細検索</button><button data-tab="vGraph">お金の流れ</button></div>
+</header>
+
+<!-- ======================= search ======================= -->
+<div class="view on" id="vSearch">
+<aside>
+  <h2>キーワード（空白で区切るとすべてを含む）</h2>
+  <input id="sQ" type="text" placeholder="例：銀座 会食">
+  <div class="muted" style="font-size:11px">団体名・相手の名前・目的・住所・職業・備考から探します。</div>
+  <div class="chips" id="sNodeChip"></div>
+
+  <h2>種類</h2>
+  <div id="sKinds"></div>
+
+  <h2>団体区分</h2>
+  <div id="sCats"></div>
+
+  <h2>団体名（報告書の団体）</h2>
+  <input id="sOrg" type="text" placeholder="例：日本医師連盟">
+
+  <h2>金額（円）</h2>
+  <div class="row2"><input id="sMin" type="number" placeholder="下限"> 〜 <input id="sMax" type="number" placeholder="上限"></div>
+
+  <h2>年月日</h2>
+  <div class="row2"><input id="sFrom" type="date"> 〜 <input id="sTo" type="date"></div>
+  <div class="muted" style="font-size:11px">日付を読み取れなかった行は、日付で絞ると外れます。</div>
+
+  <h2>相手が個人の行</h2>
+  <select id="sPerson"><option value="all">含める</option><option value="no">除く</option><option value="only">個人だけ</option></select>
+
+  <h2>読み取りの確かさ</h2>
+  <label><input type="checkbox" id="sSure"> 小計で確かめられたページの行だけ</label>
+
+  <div style="margin-top:12px; display:flex; gap:6px">
+    <button class="primary" id="sGo">検索</button><button id="sReset">条件をクリア</button>
+  </div>
+</aside>
+<div id="results"><p class="muted" id="sMsg">明細データを読み込んでいます…</p><div id="sOut"></div></div>
+</div>
+
+<!-- ======================= graph ======================= -->
+<div class="view" id="vGraph">
+<aside>
+  <h2>検索（団体名・企業名）</h2>
+  <input id="q" type="text" placeholder="例：日本薬業政治連盟" autocomplete="off">
+  <div id="sugg"></div>
+  <div class="muted" style="font-size:11px; margin-top:4px">候補をクリック／Enterで中心を切り替え。「＋」／Shift+Enterで中心に追加して並べる。</div>
+  <div class="chips" id="focus"></div>
+  <div style="margin-top:6px; display:flex; gap:6px">
+    <button id="clear">全体表示に戻す</button>
+  </div>
+
+  <h2>お金の流れの種類</h2>
+  <div id="kinds"></div>
+
+  <h2>相手の種類</h2>
+  <div id="types"></div>
+
+  <h2>金額（1本の流れの合計）</h2>
+  <select id="min">
+    <option value="0" selected>すべて</option><option value="100000">10万円以上</option>
+    <option value="1000000">100万円以上</option><option value="10000000">1,000万円以上</option>
+    <option value="100000000">1億円以上</option>
+  </select>
+
+  <h2>表示の広さ</h2>
+  <label>つながりの段数
+    <select id="hops"><option value="1">1段（直接の相手）</option><option value="2" selected>2段（共通の相手まで）</option></select></label>
+  <label style="margin-top:4px">最大の点の数
+    <select id="max"><option>30</option><option selected>60</option><option>120</option><option>250</option></select></label>
+  <label style="margin-top:4px"><input type="checkbox" id="leaves"> 行き止まりの相手（ほかと取引のない相手）を隠す</label>
+  <p class="muted" style="margin:4px 0 0">2段では、表示中の2つ以上の団体とお金のやりとりがある相手を加えます。全体表示では、2つ以上の相手とつながる団体だけを、つながりの多い順に出します。グラフに個人は含めていません。</p>
+
+  <h2>読み取りの確かさ</h2>
+  <label><input type="checkbox" id="sureOnly"> 小計で確かめられた金額だけ使う</label>
+  <label><input type="checkbox" id="gapOnly"> 支払側と受取側の記載額が違う流れだけ</label>
+
+  <div id="status"></div>
+</aside>
+<div id="cy"></div>
+<section id="detail"><p class="muted">点や線をクリックすると、ここに内訳が出ます。点をダブルクリックすると、その相手を中心に表示します。</p></section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const yen = v => {
+  if (v >= 1e8) return (v / 1e8).toFixed(v >= 1e10 ? 0 : 2).replace(/\.?0+$/, '') + '億円';
+  if (v >= 1e4) return Math.round(v / 1e4).toLocaleString() + '万円';
+  return v.toLocaleString() + '円';
+};
+
+// ======================= tabs =======================
+let current = 'vSearch';
+function showTab(id) {
+  current = id;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === id));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === id));
+  if (id === 'vGraph') { if (!drawn) draw(); else { cy.resize(); cy.fit(undefined, 30); } }
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ======================= graph =======================
+const G = window.GRAPH;
+if (G.public) document.querySelector('header .note').textContent +=
+  ' 公開版：個人と判断した相手は氏名・住所（都道府県まで）・職業・備考を伏せています（明細の元PDFには記載があります）。';
+const KINDS = {'寄附':'#d1495b', 'パーティー券':'#edae49', '交付金':'#00798c', '借入':'#6a4c93', '支出':'#8d99ae'};
+const TYPES = {'政治団体':'#1f5fbf', '政治関係':'#5fa8d3', '企業':'#e07a1f', '労組・組合':'#2a9d8f', 'その他の団体':'#999'};
+const TYPE_NOTE = {'政治団体':'このDBにある報告書の団体', '政治関係':'DB外の政党支部・後援会など'};
+
+const nodes = G.nodes.map((n, i) => ({i, label:n[0], type:n[1], cat:n[2], party:n[3], id:G.node_ids[i]}));
+const edges = G.edges.map((e, i) => ({i, s:e[0], t:e[1], kind:e[2], amount:e[3], out:e[4], in:e[5], unsure:e[6], rows:e[7]}));
+const adj = nodes.map(() => []);
+edges.forEach(e => { adj[e.s].push(e.i); adj[e.t].push(e.i); });
+const flow = nodes.map(() => 0);
+edges.forEach(e => { flow[e.s] += e.amount; flow[e.t] += e.amount; });
+const norm = s => s.normalize('NFKC').replace(/\s/g, '').replace(/株式会社|有限会社|\(株\)|一般社団法人|一般財団法人/g, '');
+const keys = nodes.map(n => norm(n.label));
+
+const box = (id, map, note) => $(id).innerHTML = Object.entries(map).map(([k, c]) =>
+  `<label><input type="checkbox" data-k="${k}" checked>${c ? `<span class="sw" style="background:${c}"></span>` : ''}${k}` +
+  (note && note[k] ? ` <small class="muted">${note[k]}</small>` : '') + `</label>`).join('');
+box('kinds', KINDS); box('types', TYPES, TYPE_NOTE);
+const checked = id => new Set([...document.querySelectorAll(`#${id} input:checked`)].map(x => x.dataset.k));
+
+function state() {
+  return {kinds: checked('kinds'), types: checked('types'), min: +$('min').value, hops: +$('hops').value,
+          max: +$('max').value, sure: $('sureOnly').checked, gap: $('gapOnly').checked, leaves: $('leaves').checked};
+}
+const amountOf = (e, st) => st.sure ? Math.max(0, e.amount - e.unsure) : e.amount;
+function pass(e, st) {
+  if (!st.kinds.has(e.kind)) return false;
+  if (amountOf(e, st) < Math.max(st.min, 1)) return false;
+  if (!st.types.has(nodes[e.s].type) || !st.types.has(nodes[e.t].type)) return false;
+  if (st.gap && !(e.out > 0 && e.in > 0 && Math.abs(e.out - e.in) >= 1000)) return false;
+  return true;
+}
+
+// The view is a set of nodes; every filtered flow between two of them is drawn, so links between the
+// counterparties show, not only the spokes from the centre.
+let focus = [];
+function pick() {
+  const st = state();
+  const nbr = new Map();
+  const link = (a, b) => { if (!nbr.has(a)) nbr.set(a, new Set()); nbr.get(a).add(b); };
+  const F = edges.filter(e => pass(e, st));
+  F.forEach(e => { link(e.s, e.t); link(e.t, e.s); });
+  const deg = n => (nbr.get(n) || new Set()).size;
+  const amt = new Map();
+  F.forEach(e => { const a = amountOf(e, st); amt.set(e.s, (amt.get(e.s) || 0) + a); amt.set(e.t, (amt.get(e.t) || 0) + a); });
+  const chosen = new Set();
+  if (!focus.length) {
+    // Overview: drop dead ends again and again (2-core), then take the best-connected bodies.
+    const d = new Map([...nbr].map(([n, set]) => [n, set.size]));
+    const alive = new Set(d.keys()); const queue = [...alive].filter(n => d.get(n) < 2);
+    while (queue.length) { const n = queue.pop(); if (!alive.delete(n)) continue;
+      nbr.get(n).forEach(m => { if (alive.has(m)) { d.set(m, d.get(m) - 1); if (d.get(m) < 2) queue.push(m); } }); }
+    [...alive].sort((a, b) => d.get(b) - d.get(a) || amt.get(b) - amt.get(a)).slice(0, st.max).forEach(n => chosen.add(n));
+  } else {
+    focus.forEach(n => chosen.add(n));
+    // Ring 1: direct counterparties. Half by amount; the rest preferring those that also deal with others.
+    const ring1 = new Map();
+    focus.forEach(f => (nbr.get(f) || []).forEach(n => { if (!chosen.has(n)) ring1.set(n, (ring1.get(n) || 0) + 1); }));
+    const toFocus = new Map();
+    F.forEach(e => { const v = amountOf(e, st);
+      if (chosen.has(e.s) && !chosen.has(e.t)) toFocus.set(e.t, (toFocus.get(e.t) || 0) + v);
+      else if (chosen.has(e.t) && !chosen.has(e.s)) toFocus.set(e.s, (toFocus.get(e.s) || 0) + v); });
+    const r1 = [...ring1.keys()].map(n => ({n, a: toFocus.get(n) || 0, d: deg(n), shared: ring1.get(n)}))
+      .filter(x => !st.leaves || x.d > 1 || x.shared > 1);
+    const budget1 = st.hops === 2 ? Math.ceil(st.max * 0.55) : st.max - chosen.size;
+    [...r1].sort((a, b) => b.a - a.a).slice(0, Math.ceil(budget1 / 2)).forEach(x => chosen.add(x.n));
+    [...r1].sort((a, b) => (b.shared - a.shared) || ((b.d > 1) - (a.d > 1)) || (b.a - a.a))
+      .forEach(x => { if (chosen.size < focus.length + budget1) chosen.add(x.n); });
+    // Ring 2: bodies that deal with two or more of those already shown (shared counterparties).
+    if (st.hops === 2) {
+      const score = new Map(), money = new Map();
+      F.forEach(e => {
+        const [a, b] = chosen.has(e.s) ? [e.s, e.t] : chosen.has(e.t) ? [e.t, e.s] : [null, null];
+        if (a === null || chosen.has(b)) return;
+        if (!score.has(b)) score.set(b, new Set());
+        score.get(b).add(a); money.set(b, (money.get(b) || 0) + amountOf(e, st));
+      });
+      [...score].filter(([n, set]) => set.size >= 2)
+        .sort((x, y) => y[1].size - x[1].size || money.get(y[0]) - money.get(x[0]))
+        .forEach(([n]) => { if (chosen.size < st.max + focus.length) chosen.add(n); });
+    }
+  }
+  let E = F.filter(e => chosen.has(e.s) && chosen.has(e.t));
+  const cap = st.max * 4;
+  if (E.length > cap) {
+    E.sort((a, b) => (focus.includes(b.s) || focus.includes(b.t)) - (focus.includes(a.s) || focus.includes(a.t))
+                     || amountOf(b, st) - amountOf(a, st));
+    E = E.slice(0, cap);
+  }
+  return {chosen: new Set(E.map(e => e.i)), st};
+}
+
+const cy = cytoscape({
+  container: $('cy'), wheelSensitivity: 0.25, minZoom: 0.05, maxZoom: 4,
+  style: [
+    {selector:'node', style:{'background-color':'data(color)', 'width':'data(size)', 'height':'data(size)',
+      'label':'data(label)', 'font-size':10, 'text-valign':'bottom', 'text-margin-y':2, 'color':'#333',
+      'text-wrap':'ellipsis', 'text-max-width':140, 'text-outline-color':'#fff', 'text-outline-width':2}},
+    {selector:'node.focus', style:{'border-width':4, 'border-color':'#111', 'font-weight':'bold', 'font-size':12}},
+    {selector:'edge', style:{'width':'data(w)', 'line-color':'data(color)', 'target-arrow-color':'data(color)',
+      'target-arrow-shape':'triangle', 'curve-style':'bezier', 'opacity':0.75, 'arrow-scale':0.8}},
+    {selector:'edge.unsure', style:{'line-style':'dashed'}},
+    {selector:':selected', style:{'overlay-color':'#1f5fbf', 'overlay-opacity':0.25}},
+    {selector:'.dim', style:{'opacity':0.12}},
+  ],
+});
+
+let drawn = false;
+function draw() {
+  if (current !== 'vGraph') { drawn = false; renderFocus(); return; }   // drawn when the tab is opened
+  drawn = true;
+  const {chosen, st} = pick();
+  const used = new Map();
+  chosen.forEach(ei => { const e = edges[ei]; const a = amountOf(e, st);
+    used.set(e.s, (used.get(e.s) || 0) + a); used.set(e.t, (used.get(e.t) || 0) + a); });
+  const els = [];
+  used.forEach((v, n) => els.push({group:'nodes', data:{id:'n' + n, idx:n, label:nodes[n].label,
+    color:TYPES[nodes[n].type], size: 10 + 5 * Math.max(0, Math.log10(v) - 5)}, classes: focus.includes(n) ? 'focus' : ''}));
+  focus.forEach(n => { if (!used.has(n)) els.push({group:'nodes', data:{id:'n' + n, idx:n, label:nodes[n].label,
+    color:TYPES[nodes[n].type], size:14}, classes:'focus'}); });
+  chosen.forEach(ei => { const e = edges[ei]; const a = amountOf(e, st);
+    els.push({group:'edges', data:{id:'e' + ei, idx:ei, source:'n' + e.s, target:'n' + e.t, color:KINDS[e.kind],
+      w: 1 + 1.6 * Math.max(0, Math.log10(a) - 5)}, classes: e.unsure > e.amount / 2 ? 'unsure' : ''}); });
+  cy.elements().remove();
+  cy.add(els);
+  cy.resize();
+  cy.layout({name:'cose', animate:false, nodeRepulsion: () => 60000, idealEdgeLength: () => 120,
+             edgeElasticity: () => 60, gravity: 0.6, nodeOverlap: 20, numIter: 2500, randomize:true,
+             fit:true, padding:30}).run();
+  cy.fit(undefined, 30);
+  $('status').textContent = `表示中：点 ${used.size}・線 ${chosen.size}（全体：点 ${nodes.length.toLocaleString()}・線 ${edges.length.toLocaleString()}）`;
+  renderFocus();
+}
+
+function showNode(n) {
+  const nd = nodes[n], st = state();
+  const ins = [], outs = [];
+  adj[n].forEach(ei => { const e = edges[ei]; if (!st.kinds.has(e.kind)) return; (e.t === n ? ins : outs).push(e); });
+  const sum = l => l.reduce((a, e) => a + amountOf(e, st), 0);
+  const list = (l, other) => l.sort((a, b) => amountOf(b, st) - amountOf(a, st)).slice(0, 40).map(e =>
+    `<tr class="link" data-e="${e.i}"><td><span class="sw" style="background:${KINDS[e.kind]}"></span></td>` +
+    `<td>${esc(nodes[other(e)].label)}</td><td>${e.kind}</td><td class="n">${yen(amountOf(e, st))}</td></tr>`).join('');
+  $('detail').innerHTML = `
+    <div class="big">${esc(nd.label)}</div>
+    <div class="muted">${nd.type}${nd.cat ? '・' + nd.cat : ''}${nd.party ? '・' + nd.party : ''}</div>
+    <div style="margin:6px 0; display:flex; gap:6px; flex-wrap:wrap">
+      <button onclick="setFocus([${n}])">この相手を中心に表示</button>
+      <button onclick="addFocus(${n})">中心に追加</button>
+      <button onclick="searchNode(${n})">明細を検索</button></div>
+    <h2>入ってきたお金　${yen(sum(ins))}（${ins.length}件の相手）</h2>
+    <table>${list(ins, e => e.s) || '<tr><td class="muted">なし</td></tr>'}</table>
+    <h2>出ていったお金　${yen(sum(outs))}（${outs.length}件の相手）</h2>
+    <table>${list(outs, e => e.t) || '<tr><td class="muted">なし</td></tr>'}</table>
+    <p class="muted">流れの種類のチェックが付いているものだけ数えています。相手が個人の流れは入っていません（明細検索には出ます）。</p>`;
+  $('detail').querySelectorAll('tr.link').forEach(tr => tr.onclick = () => showEdge(+tr.dataset.e));
+}
+
+function showEdge(ei) {
+  const e = edges[ei], s = nodes[e.s], t = nodes[e.t];
+  const both = e.out > 0 && e.in > 0;
+  const rows = e.rows.slice(0, 300).map(r => {
+    const [date, amt, purpose, doc, page, byPayer, sure] = r;
+    const url = G.docs[doc] + '#page=' + page;
+    const mark = sure === 1 ? '' : sure === 0 ? '<span class="warn" title="そのページの小計と合わない">要確認</span>'
+                                             : '<span class="bad" title="読み違いとみて合計から除外">除外</span>';
+    return `<tr><td>${esc(date)}</td><td class="n">${amt.toLocaleString()}</td><td>${esc(purpose)}</td>` +
+           `<td>${byPayer ? '支払側' : '受取側'}</td><td>${mark}</td><td><a href="${url}" target="_blank">PDF p.${page}</a></td></tr>`;
+  }).join('');
+  $('detail').innerHTML = `
+    <div class="muted"><span class="sw" style="background:${KINDS[e.kind]}"></span> ${e.kind}</div>
+    <div class="big"><a href="#" data-n="${e.s}">${esc(s.label)}</a> → <a href="#" data-n="${e.t}">${esc(t.label)}</a></div>
+    <div style="margin:6px 0"><button onclick="searchPair(${e.s}, ${e.t})">この2者の明細を検索</button></div>
+    <table style="margin:8px 0">
+      <tr><th>合計（大きい方）</th><td class="n big">${yen(e.amount)}</td></tr>
+      <tr><th>支払側の報告書の記載</th><td class="n">${e.out ? e.out.toLocaleString() + '円' : '—'}</td></tr>
+      <tr><th>受取側の報告書の記載</th><td class="n">${e.in ? e.in.toLocaleString() + '円' : '—'}</td></tr>
+      <tr><th>うち小計で確かめられない額</th><td class="n">${e.unsure ? e.unsure.toLocaleString() + '円' : '0円'}</td></tr>
+    </table>
+    ${both && Math.abs(e.out - e.in) >= 1000 ? `<p class="warn">支払側と受取側で記載額が ${Math.abs(e.out - e.in).toLocaleString()}円 違います（読み違いの可能性もあります）。</p>` : ''}
+    <h2>明細（${e.rows.length}行、金額の大きい順）</h2>
+    <table><tr><th>年月日</th><th class="n">金額（円）</th><th>目的など</th><th>記載</th><th></th><th>元資料</th></tr>${rows}</table>`;
+  $('detail').querySelectorAll('a[data-n]').forEach(a => a.onclick = ev => { ev.preventDefault(); showNode(+a.dataset.n); });
+}
+
+function renderFocus() {
+  $('focus').innerHTML = focus.map(n => `<span>${esc(nodes[n].label)}<b data-n="${n}" title="外す">×</b></span>`).join('');
+  $('focus').querySelectorAll('b').forEach(b => b.onclick = () => { focus = focus.filter(n => n !== +b.dataset.n); draw(); });
+}
+function setFocus(list) { focus = list; draw(); if (list.length) showNode(list[0]); }
+function addFocus(n) { if (!focus.includes(n)) focus.push(n); draw(); }
+function graphNode(n) { focus = [n]; drawn = false; showTab('vGraph'); showNode(n); }
+Object.assign(window, {setFocus, addFocus, graphNode});
+
+let hits = [], sel = -1;
+$('q').addEventListener('input', () => {
+  const k = norm($('q').value);
+  if (k.length < 2) { $('sugg').style.display = 'none'; return; }
+  hits = [];
+  for (let i = 0; i < nodes.length; i++) if (keys[i].includes(k)) hits.push(i);
+  hits.sort((a, b) => flow[b] - flow[a]); hits = hits.slice(0, 30); sel = -1;
+  $('sugg').innerHTML = hits.map((n, j) => `<div data-j="${j}"><span>${esc(nodes[n].label)}</span>` +
+    `<small>${nodes[n].type}・${yen(flow[n])}</small><button title="中心に追加して並べる">＋</button></div>`).join('')
+    || '<div class="muted">見つかりません</div>';
+  $('sugg').style.display = 'block';
+  $('sugg').querySelectorAll('div[data-j]').forEach(d => {
+    d.onclick = () => choose(+d.dataset.j, false);
+    d.querySelector('button').onclick = ev => { ev.stopPropagation(); choose(+d.dataset.j, true); };
+  });
+});
+$('q').addEventListener('keydown', ev => {
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    sel = Math.max(0, Math.min(hits.length - 1, sel + (ev.key === 'ArrowDown' ? 1 : -1)));
+    $('sugg').querySelectorAll('div').forEach((d, j) => d.classList.toggle('on', j === sel)); ev.preventDefault();
+  } else if (ev.key === 'Enter' && hits.length) choose(Math.max(sel, 0), ev.shiftKey);
+  else if (ev.key === 'Escape') $('sugg').style.display = 'none';
+});
+// Picking a search result switches the centre; "＋" (or Shift+Enter) adds it next to the ones shown.
+function choose(j, add) {
+  $('sugg').style.display = 'none'; $('q').value = '';
+  add ? addFocus(hits[j]) : setFocus([hits[j]]);
+  showNode(hits[j]);
+}
+$('clear').onclick = () => setFocus([]);
+document.querySelectorAll('#vGraph aside input, #vGraph aside select').forEach(x => { if (x.id !== 'q') x.onchange = draw; });
+cy.on('tap', 'node', ev => showNode(ev.target.data('idx')));
+cy.on('dbltap', 'node', ev => setFocus([ev.target.data('idx')]));
+cy.on('tap', 'edge', ev => showEdge(ev.target.data('idx')));
+cy.on('mouseover', 'node', ev => { cy.elements().addClass('dim'); ev.target.closedNeighborhood().removeClass('dim'); });
+cy.on('mouseout', 'node', () => cy.elements().removeClass('dim'));
+window.addEventListener('resize', () => { if (current === 'vGraph') { cy.resize(); cy.fit(undefined, 30); } });
+
+// ======================= search =======================
+// search.js (about 20MB) is loaded after the page shows, so the page opens at once.
+let S = null, C = null, text = null, ORG = null;
+const KIND_LIST = ['寄附', 'パーティー券', '交付金', '借入', '事業収入', 'その他の収入', '支出', '特定パーティー',
+                   '政党匿名寄附', '寄附のあっせん', 'パーティー券のあっせん', '資産等'];
+const CATS = ['政党本部', '政党の支部', '政治資金団体', '国会議員関係政治団体', '資金管理団体', 'その他の政治団体'];
+box('sKinds', Object.fromEntries(KIND_LIST.map(k => [k, KINDS[k] || '']))); box('sCats', Object.fromEntries(CATS.map(k => [k, ''])));
+
+function loadSearch() {
+  const s = document.createElement('script');
+  s.src = 'search.js';
+  s.onload = () => {
+    S = window.SEARCH; C = S.cols; ORG = S.orgs;
+    // Open with every row listed (paged), so the page is not empty before the first search.
+    const run = pendingSearch || runSearch; pendingSearch = null; run();
+  };
+  s.onerror = () => { $('sMsg').textContent = 'search.js を読み込めませんでした（index.html と同じフォルダにありますか）。'; };
+  document.body.appendChild(s);
+}
+let pendingSearch = null;
+const str = i => S.strs[i];
+const fold = s => s.normalize('NFKC').toLowerCase().replace(/\s/g, '');
+function buildText() {
+  // One searchable string per row: the reporting body, counterparty, purpose, address, occupation, note.
+  const n = C.org.length; text = new Array(n);
+  for (let i = 0; i < n; i++)
+    text[i] = fold(ORG[C.org[i]][0] + '|' + str(C.name[i]) + '|' + str(C.purpose[i]) + '|' + str(C.addr[i]) + '|' +
+                   str(C.occ[i]) + '|' + str(C.note[i]));
+}
+
+let sNode = null;   // {label, test(i)} from the graph tab
+function setNodeChip() {
+  $('sNodeChip').innerHTML = sNode ? `<span>${esc(sNode.label)}<b title="外す">×</b></span>` : '';
+  if (sNode) $('sNodeChip').querySelector('b').onclick = () => { sNode = null; setNodeChip(); runSearch(); };
+}
+const orgNode = i => ORG[C.org[i]][2];
+function searchNode(n) {
+  sNode = {label: '相手・団体：' + nodes[n].label, test: i => C.node[i] === n || orgNode(i) === n};
+  goSearch();
+}
+function searchPair(a, b) {
+  sNode = {label: `${nodes[a].label} ⇄ ${nodes[b].label}`,
+           test: i => (orgNode(i) === a && C.node[i] === b) || (orgNode(i) === b && C.node[i] === a)};
+  goSearch();
+}
+// Coming from the graph starts a fresh search on that body (other conditions cleared).
+function goSearch() { const keep = sNode; resetForm(); sNode = keep; setNodeChip(); view = 'rows'; showTab('vSearch'); runSearch(); }
+Object.assign(window, {searchNode, searchPair});
+
+let result = [], view = 'rows', sortBy = 'amountDesc', page = 0;
+const PAGE = 100;
+function dateNum(v) { return v ? +v.replace(/-/g, '') : 0; }
+function runSearch() {
+  if (!S) { pendingSearch = runSearch; $('sMsg').textContent = '明細データを読み込んでいます…'; return; }
+  if (!text) { $('sMsg').textContent = '検索の準備をしています…'; setTimeout(() => { buildText(); runSearch(); }, 20); return; }
+  const terms = $('sQ').value.split(/[\s　]+/).map(fold).filter(Boolean);
+  const kinds = checked('sKinds'), cats = checked('sCats');
+  const orgQ = fold($('sOrg').value);
+  const min = $('sMin').value === '' ? -Infinity : +$('sMin').value, max = $('sMax').value === '' ? Infinity : +$('sMax').value;
+  const from = dateNum($('sFrom').value), to = dateNum($('sTo').value);
+  const person = $('sPerson').value, sure = $('sSure').checked;
+  const kindOk = KIND_LIST.map(k => kinds.has(k));
+  const kindIx = new Map(KIND_LIST.map((k, j) => [k, j]));
+  const orgOk = ORG.map(o => cats.has(o[1]) && (!orgQ || fold(o[0]).includes(orgQ)));
+  const t0 = performance.now();
+  result = [];
+  const n = C.org.length;
+  for (let i = 0; i < n; i++) {
+    if (!orgOk[C.org[i]]) continue;
+    const kj = kindIx.get(str(C.kind[i]));
+    if (kj !== undefined && !kindOk[kj]) continue;
+    const a = C.amount[i];
+    if (a < min || a > max) continue;
+    if ((from || to) && (!C.dnum[i] || (from && C.dnum[i] < from) || (to && C.dnum[i] > to))) continue;
+    if (person === 'no' && C.person[i]) continue;
+    if (person === 'only' && !C.person[i]) continue;
+    if (sure && !C.sure[i]) continue;
+    if (sNode && !sNode.test(i)) continue;
+    let ok = true;
+    for (const t of terms) if (!text[i].includes(t)) { ok = false; break; }
+    if (ok) result.push(i);
+  }
+  page = 0;
+  render(performance.now() - t0);
+}
+
+// Over 100 million yen on a page whose subtotal does not check out: almost always a misread, so (as in
+// the money-flow tab) it is left out of totals and listed after the others when sorting by amount.
+const doubt = i => C.amount[i] > 1e8 && !C.sure[i];
+const amt = i => doubt(i) ? 0 : Math.max(0, C.amount[i]);
+function sorted() {
+  const r = [...result];
+  const by = {amountDesc: (a, b) => doubt(a) - doubt(b) || C.amount[b] - C.amount[a],
+              amountAsc: (a, b) => doubt(a) - doubt(b) || C.amount[a] - C.amount[b],
+              dateAsc: (a, b) => (C.dnum[a] || 9e9) - (C.dnum[b] || 9e9), dateDesc: (a, b) => C.dnum[b] - C.dnum[a]}[sortBy];
+  return r.sort(by);
+}
+function groups(keyOf, labelOf) {
+  const m = new Map();
+  for (const i of result) {
+    const k = keyOf(i); let g = m.get(k);
+    if (!g) { g = {k, label: labelOf(i), node: -1, n: 0, sum: 0, orgs: new Set(), first: i}; m.set(k, g); }
+    g.n++; g.sum += amt(i); g.orgs.add(C.org[i]);
+  }
+  return [...m.values()].sort((a, b) => b.sum - a.sum);
+}
+const link = (n, label) => n >= 0 ? `<a class="go" title="お金の流れで表示" onclick="graphNode(${n})">${esc(label)}</a>` : esc(label);
+
+function render(ms) {
+  const total = result.reduce((a, i) => a + amt(i), 0);
+  const nDoubt = result.reduce((a, i) => a + doubt(i), 0);
+  const all = result.length === C.org.length;
+  $('sMsg').innerHTML = `<b>${result.length.toLocaleString()}件</b>${all ? '（全件）' : ''}　金額の合計 ${yen(total)}` +
+    (nDoubt ? `<span class="muted">（読み違いの疑いが強い ${nDoubt.toLocaleString()}件を除く）</span>` : '') +
+    `　<span class="muted">（${Math.round(ms || 0)}ミリ秒）${all ? '　左の条件で絞り込めます。' : ''}</span>`;
+  const bar = `<div class="bar">
+    <span class="seg"><button data-v="rows" class="${view === 'rows' ? 'on' : ''}">明細</button><button data-v="cp" class="${view === 'cp' ? 'on' : ''}">相手ごとに集計</button><button data-v="org" class="${view === 'org' ? 'on' : ''}">団体ごとに集計</button></span>
+    ${view === 'rows' ? `<label>並べ替え <select id="sSort">
+      <option value="amountDesc">金額の大きい順</option><option value="amountAsc">金額の小さい順</option>
+      <option value="dateAsc">日付の古い順</option><option value="dateDesc">日付の新しい順</option></select></label>` : ''}
+    <button id="sCsv">CSVで保存</button>
+    <span class="muted">名前の青字をクリックすると「お金の流れ」でその相手を表示します。</span></div>`;
+  let body = '';
+  if (view === 'rows') {
+    const r = sorted(), pages = Math.max(1, Math.ceil(r.length / PAGE));
+    page = Math.min(page, pages - 1);
+    const slice = r.slice(page * PAGE, page * PAGE + PAGE);
+    body = `<table id="sTable"><tr><th>報告書の団体</th><th>種類</th><th>相手</th><th class="n">金額（円）</th><th>年月日</th>
+      <th>目的</th><th>住所</th><th>職業</th><th>備考</th><th></th><th>元資料</th></tr>` +
+      slice.map(i => `<tr><td>${link(orgNode(i), ORG[C.org[i]][0])}</td><td>${esc(str(C.kind[i]))}</td>
+        <td>${link(C.node[i], str(C.name[i]))}${C.person[i] ? ' <small class="muted">個人</small>' : ''}</td>
+        <td class="n">${C.amount[i] >= 0 ? C.amount[i].toLocaleString() : ''}</td><td>${esc(str(C.date[i]))}</td>
+        <td class="txt">${esc(str(C.purpose[i]))}</td><td class="addr">${esc(str(C.addr[i]))}</td><td>${esc(str(C.occ[i]))}</td>
+        <td class="txt">${esc(str(C.note[i]))}</td><td>${doubt(i) ? '<span class="bad" title="1億円超でそのページの小計と合わない。合計から除外">除外</span>'
+          : C.sure[i] ? '' : '<span class="warn" title="そのページの小計と合わない">要確認</span>'}</td>
+        <td><a href="${G.docs[C.doc[i]]}#page=${C.page[i]}" target="_blank">PDF p.${C.page[i]}</a></td></tr>`).join('') + '</table>';
+    body = `<div class="pager"><button id="pPrev" ${page ? '' : 'disabled'}>前へ</button>
+      <span>${(page + 1).toLocaleString()} / ${pages.toLocaleString()} ページ</span>
+      <button id="pNext" ${page < pages - 1 ? '' : 'disabled'}>次へ</button></div>` + body;
+  } else if (view === 'cp') {
+    const g = groups(i => C.node[i] >= 0 ? 'n' + C.node[i] : 's' + fold(str(C.name[i])), i => str(C.name[i]) || '（名前なし）');
+    g.forEach(x => { x.node = C.node[x.first]; if (x.node >= 0) x.label = nodes[x.node].label; });
+    body = `<table><tr><th>相手</th><th class="n">件数</th><th class="n">金額の合計</th><th class="n">報告書の団体の数</th><th></th></tr>` +
+      g.slice(0, 500).map(x => `<tr><td>${link(x.node, x.label)}${C.person[x.first] ? ' <small class="muted">個人</small>' : ''}</td>
+        <td class="n">${x.n.toLocaleString()}</td><td class="n">${yen(x.sum)}</td><td class="n">${x.orgs.size}</td>
+        <td><a class="go" data-q="${esc(x.label)}">この相手で絞る</a></td></tr>`).join('') + '</table>' +
+      (g.length > 500 ? `<p class="muted">上位500件を表示（全${g.length.toLocaleString()}件）</p>` : '');
+  } else {
+    const g = groups(i => C.org[i], i => ORG[C.org[i]][0]);
+    body = `<table><tr><th>報告書の団体</th><th>区分</th><th class="n">件数</th><th class="n">金額の合計</th><th></th></tr>` +
+      g.slice(0, 500).map(x => `<tr><td>${link(ORG[x.k][2], x.label)}</td><td>${esc(ORG[x.k][1])}</td>
+        <td class="n">${x.n.toLocaleString()}</td><td class="n">${yen(x.sum)}</td>
+        <td><a class="go" data-org="${esc(x.label)}">この団体で絞る</a></td></tr>`).join('') + '</table>';
+  }
+  $('sOut').innerHTML = bar + body;
+  $('sOut').querySelectorAll('.seg button').forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
+  if ($('sSort')) { $('sSort').value = sortBy; $('sSort').onchange = () => { sortBy = $('sSort').value; page = 0; render(); }; }
+  if ($('pPrev')) { $('pPrev').onclick = () => { page--; render(); }; $('pNext').onclick = () => { page++; render(); }; }
+  $('sOut').querySelectorAll('a[data-q]').forEach(a => a.onclick = () => { $('sQ').value = a.dataset.q; view = 'rows'; runSearch(); });
+  $('sOut').querySelectorAll('a[data-org]').forEach(a => a.onclick = () => { $('sOrg').value = a.dataset.org; view = 'rows'; runSearch(); });
+  $('sCsv').onclick = csv;
+}
+
+function csv() {
+  const head = ['報告書の団体', '団体区分', '様式', '種類', '相手', '個人', '金額', '年月日', '目的', '住所', '職業', '備考',
+                '小計で確認', 'PDF'];
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const lines = [head.map(q).join(',')];
+  for (const i of sorted()) {
+    lines.push([ORG[C.org[i]][0], ORG[C.org[i]][1], 'その' + C.form[i], str(C.kind[i]), str(C.name[i]), C.person[i] ? '個人' : '',
+                C.amount[i] >= 0 ? C.amount[i] : '', str(C.date[i]), str(C.purpose[i]), str(C.addr[i]), str(C.occ[i]),
+                str(C.note[i]), C.sure[i] ? '済' : '要確認', G.docs[C.doc[i]] + '#page=' + C.page[i]].map(q).join(','));
+  }
+  const blob = new Blob(['﻿' + lines.join('\r\n')], {type: 'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = '政治資金_検索結果.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$('sGo').onclick = runSearch;
+['sQ', 'sOrg', 'sMin', 'sMax'].forEach(id => $(id).addEventListener('keydown', ev => { if (ev.key === 'Enter') runSearch(); }));
+function resetForm() {
+  ['sQ', 'sOrg', 'sMin', 'sMax', 'sFrom', 'sTo'].forEach(id => $(id).value = '');
+  document.querySelectorAll('#vSearch aside input[type=checkbox]').forEach(x => x.checked = x.closest('#sKinds, #sCats') !== null);
+  $('sPerson').value = 'all'; sNode = null; setNodeChip();
+}
+$('sReset').onclick = () => { resetForm(); runSearch(); };
+
+// ======================= start =======================
+// index.html#日本薬業政治連盟 opens the money-flow tab centred there; otherwise the search tab.
+function fromHash() {
+  const start = decodeURIComponent(location.hash.slice(1));
+  const idx = start ? keys.findIndex(k => k === norm(start)) : -1;
+  if (idx >= 0) graphNode(idx);
+}
+window.addEventListener('hashchange', fromHash);
+fromHash();
+setTimeout(loadSearch, 50);
+</script>
+</body>
+</html>
