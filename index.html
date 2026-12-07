@@ -2,9 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>政治資金DB（令和7年分・総務大臣届出分）試作</title>
+<title>政治資金DB（令和7年分）試作</title>
 <script src="https://cdn.jsdelivr.net/npm/cytoscape@3/dist/cytoscape.min.js"></script>
-<script src="data.js"></script>
 <style>
   :root { --bg:#f7f7f5; --panel:#fff; --line:#ddd; --text:#222; --sub:#666; --accent:#1f5fbf; }
   * { box-sizing: border-box; }
@@ -66,8 +65,9 @@
 <body>
 <header>
   <div class="top">
-    <h1>政治資金DB（令和7年分・総務大臣届出分）</h1>
-    <span class="note">OCRで読み取った明細から作った試作です。金額・名前には読み違いがあります。必ず元のPDFで確かめてください。</span>
+    <h1>政治資金DB（令和7年分）</h1>
+    <span class="note">総務大臣届出分と、都道府県選管届出の国会議員関係政治団体の報告書を、OCRで読み取った明細から作った試作です。金額・名前には読み違いがあります。必ず元のPDFで確かめてください。</span>
+    <span id="loadMsg" class="warn" style="font-size:12px; white-space:nowrap"></span>
   </div>
   <div class="tabs"><button data-tab="vSearch" class="on">明細検索</button><button data-tab="vGraph">お金の流れ</button></div>
 </header>
@@ -85,6 +85,10 @@
 
   <h2>団体区分</h2>
   <div id="sCats"></div>
+
+  <h2>届出先</h2>
+  <select id="sSrc"><option value="all">すべて</option><option value="soumu">総務大臣届出</option>
+    <option value="pref">都道府県選管届出（国会議員関係のみ）</option><optgroup id="sPrefs" label="都道府県ごと"></optgroup></select>
 
   <h2>団体名（報告書の団体）</h2>
   <input id="sOrg" type="text" placeholder="例：日本医師連盟">
@@ -172,24 +176,60 @@ function showTab(id) {
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 // ======================= graph =======================
-const G = window.GRAPH;
-if (G.public) document.querySelector('header .note').textContent +=
-  ' 公開版：個人と判断した相手は氏名・住所（都道府県まで）・職業・備考を伏せています（明細の元PDFには記載があります）。';
+// data.js (総務大臣届出分) is loaded after the page shows; data_pref.js (都道府県分) is merged in after that.
+let G = null, nodes = [], edges = [], adj = [], flow = [], keys = [];
 const KINDS = {'寄附':'#d1495b', 'パーティー券':'#edae49', '交付金':'#00798c', '借入':'#6a4c93', '支出':'#8d99ae'};
 const TYPES = {'政治団体':'#1f5fbf', '政治関係':'#5fa8d3', '企業':'#e07a1f', '労組・組合':'#2a9d8f', 'その他の団体':'#999'};
 const TYPE_NOTE = {'政治団体':'このDBにある報告書の団体', '政治関係':'DB外の政党支部・後援会など'};
 
-const nodes = G.nodes.map((n, i) => ({i, label:n[0], type:n[1], cat:n[2], party:n[3], id:G.node_ids[i]}));
-const edges = G.edges.map((e, i) => ({i, s:e[0], t:e[1], kind:e[2], amount:e[3], out:e[4], in:e[5], unsure:e[6], rows:e[7]}));
-const adj = nodes.map(() => []);
-edges.forEach(e => { adj[e.s].push(e.i); adj[e.t].push(e.i); });
-const flow = nodes.map(() => 0);
-edges.forEach(e => { flow[e.s] += e.amount; flow[e.t] += e.amount; });
 // OCR often reads katakana カ/エ as the look-alike kanji 力/工 (e.g. カエカ -> 力エ力 / 力工力).
 // Fold both sides of every comparison to the katakana so either spelling finds the other.
 const lookalike = s => s.replace(/力/g, 'カ').replace(/工/g, 'エ');
 const norm = s => lookalike(s.normalize('NFKC')).replace(/\s/g, '').replace(/株式会社|有限会社|\(株\)|一般社団法人|一般財団法人/g, '');
-const keys = nodes.map(n => norm(n.label));
+
+function initGraph() {
+  G = window.GRAPH; window.GRAPH = null;
+  if (G.public) document.querySelector('header .note').textContent +=
+    ' 公開版：個人と判断した相手は氏名・住所（都道府県まで）・職業・備考を伏せています（明細の元PDFには記載があります）。';
+  nodes = G.nodes.map((n, i) => ({i, label:n[0], type:n[1], cat:n[2], party:n[3], id:G.node_ids[i]}));
+  edges = G.edges.map((e, i) => ({i, s:e[0], t:e[1], kind:e[2], amount:e[3], out:e[4], in:e[5], unsure:e[6], rows:e[7]}));
+  G.nodes = G.edges = null;   // kept in nodes / edges
+  indexGraph();
+}
+function indexGraph() {
+  adj = nodes.map(() => []);
+  edges.forEach(e => { adj[e.s].push(e.i); adj[e.t].push(e.i); });
+  flow = nodes.map(() => 0);
+  edges.forEach(e => { flow[e.s] += e.amount; flow[e.t] += e.amount; });
+  keys = nodes.map(n => norm(n.label));
+}
+// data_pref.js: its nodes are the nodes of data.js it uses (null, or new values when a prefectural group takes over
+// an outside node of data.js) and new ones; a flow already in data.js (the other side's report) is added to it.
+// Returns where its node numbers and document numbers went, for search_pref.js.
+function mergeGraph(P) {
+  const docBase = G.docs.length;
+  for (const d of P.docs) G.docs.push(d);
+  const at = new Map(nodes.map(n => [n.id, n.i]));
+  const gi = P.node_ids.map((id, j) => {
+    const v = P.nodes[j];
+    let i = at.get(id);
+    if (i === undefined) { i = nodes.length; nodes.push({i, label:v[0] ?? id.slice(2), type:v[1], cat:v[2], party:v[3], id}); }
+    else if (v) Object.assign(nodes[i], {label:v[0], type:v[1], cat:v[2], party:v[3] ?? nodes[i].party});
+    return i;
+  });
+  const ek = new Map(edges.map(e => [e.s + '|' + e.t + '|' + e.kind, e]));
+  for (const x of P.edges) {
+    const s = gi[x[0]], t = gi[x[1]];
+    x[7].forEach(r => { r[3] += docBase; });
+    const old = ek.get(s + '|' + t + '|' + x[2]);
+    if (old) {
+      old.out += x[4]; old.in += x[5]; old.unsure += x[6]; old.amount = Math.max(old.out, old.in);
+      old.rows = old.rows.concat(x[7]).sort((a, b) => b[1] - a[1]);
+    } else edges.push({i:edges.length, s, t, kind:x[2], amount:x[3], out:x[4], in:x[5], unsure:x[6], rows:x[7]});
+  }
+  indexGraph();
+  return {gi, docBase};
+}
 
 const box = (id, map, note) => $(id).innerHTML = Object.entries(map).map(([k, c]) =>
   `<label><input type="checkbox" data-k="${k}" checked>${c ? `<span class="sw" style="background:${c}"></span>` : ''}${k}` +
@@ -287,6 +327,7 @@ const cy = cytoscape({
 let drawn = false;
 function draw() {
   if (current !== 'vGraph') { drawn = false; renderFocus(); return; }   // drawn when the tab is opened
+  if (!G) { drawn = false; $('status').textContent = 'グラフのデータを読み込んでいます…'; return; }
   drawn = true;
   const {chosen, st} = pick();
   const used = new Map();
@@ -409,24 +450,36 @@ cy.on('mouseout', 'node', () => cy.elements().removeClass('dim'));
 window.addEventListener('resize', () => { if (current === 'vGraph') { cy.resize(); cy.fit(undefined, 30); } });
 
 // ======================= search =======================
-// search.js (about 20MB) is loaded after the page shows, so the page opens at once.
+// search.js (総務大臣届出分, about 20MB) is loaded after the page shows, so the page opens at once;
+// search_pref.js (都道府県分) is appended to it later. ORG rows: [name, 区分, graph node, prefecture or undefined].
 let S = null, C = null, text = null, ORG = null;
 const KIND_LIST = ['寄附', 'パーティー券', '交付金', '借入', '事業収入', 'その他の収入', '支出', '特定パーティー',
                    '政党匿名寄附', '寄附のあっせん', 'パーティー券のあっせん', '資産等'];
 const CATS = ['政党本部', '政党の支部', '政治資金団体', '国会議員関係政治団体', '資金管理団体', 'その他の政治団体'];
 box('sKinds', Object.fromEntries(KIND_LIST.map(k => [k, KINDS[k] || '']))); box('sCats', Object.fromEntries(CATS.map(k => [k, ''])));
 
-function loadSearch() {
-  const s = document.createElement('script');
-  s.src = 'search.js';
-  s.onload = () => {
-    S = window.SEARCH; C = S.cols; ORG = S.orgs;
-    // Open with every row listed (paged), so the page is not empty before the first search.
-    const run = pendingSearch || runSearch; pendingSearch = null; run();
-  };
-  s.onerror = () => { $('sMsg').textContent = 'search.js を読み込めませんでした（index.html と同じフォルダにありますか）。'; };
-  document.body.appendChild(s);
+const STR_COLS = new Set(['kind', 'name', 'purpose', 'date', 'addr', 'occ', 'note']);
+// Append search_pref.js: its string, body, document and graph-node numbers are shifted to the merged lists.
+function mergeSearch(P, m) {
+  const sb = S.strs.length, ob = ORG.length;
+  for (const s of P.strs) S.strs.push(s);
+  for (const o of P.orgs) ORG.push([o[0], o[1], o[2] >= 0 ? m.gi[o[2]] : -1, o[3]]);
+  const n = P.cols.org.length;
+  for (const k of Object.keys(C)) {
+    const src = P.cols[k], dst = C[k];
+    if (STR_COLS.has(k)) for (let i = 0; i < n; i++) dst.push(src[i] + sb);
+    else if (k === 'org') for (let i = 0; i < n; i++) dst.push(src[i] + ob);
+    else if (k === 'doc') for (let i = 0; i < n; i++) dst.push(src[i] + m.docBase);
+    else if (k === 'node') for (let i = 0; i < n; i++) dst.push(src[i] >= 0 ? m.gi[src[i]] : -1);
+    else for (let i = 0; i < n; i++) dst.push(src[i]);
+  }
+  text = null;   // rebuilt at the next search
+  const prefs = [...new Set(P.orgs.map(o => o[3]))];
+  $('sPrefs').innerHTML = prefs.map(p => `<option value="p:${p}">${p}</option>`).join('');
+  return n;
 }
+const srcOf = o => o[3] || '総務大臣';
+const orgTag = o => o[3] ? ` <small class="muted">${esc(o[3])}</small>` : '';
 let pendingSearch = null;
 const str = i => S.strs[i];
 const fold = s => lookalike(s.normalize('NFKC')).toLowerCase().replace(/\s/g, '');
@@ -471,7 +524,9 @@ function runSearch() {
   const person = $('sPerson').value, sure = $('sSure').checked;
   const kindOk = KIND_LIST.map(k => kinds.has(k));
   const kindIx = new Map(KIND_LIST.map((k, j) => [k, j]));
-  const orgOk = ORG.map(o => cats.has(o[1]) && (!orgQ || fold(o[0]).includes(orgQ)));
+  const src = $('sSrc').value;
+  const srcOk = o => src === 'all' || (src === 'soumu' ? !o[3] : src === 'pref' ? !!o[3] : o[3] === src.slice(2));
+  const orgOk = ORG.map(o => cats.has(o[1]) && srcOk(o) && (!orgQ || fold(o[0]).includes(orgQ)));
   const t0 = performance.now();
   result = [];
   const n = C.org.length;
@@ -537,7 +592,7 @@ function render(ms) {
     const slice = r.slice(page * PAGE, page * PAGE + PAGE);
     body = `<table id="sTable"><tr><th>報告書の団体</th><th>種類</th><th>相手</th><th class="n">金額（円）</th><th>年月日</th>
       <th>目的</th><th>住所</th><th>職業</th><th>備考</th><th></th><th>元資料</th></tr>` +
-      slice.map(i => `<tr><td>${link(orgNode(i), ORG[C.org[i]][0])}</td><td>${esc(str(C.kind[i]))}</td>
+      slice.map(i => `<tr><td>${link(orgNode(i), ORG[C.org[i]][0])}${orgTag(ORG[C.org[i]])}</td><td>${esc(str(C.kind[i]))}</td>
         <td>${link(C.node[i], str(C.name[i]))}${C.person[i] ? ' <small class="muted">個人</small>' : ''}</td>
         <td class="n">${C.amount[i] >= 0 ? C.amount[i].toLocaleString() : ''}</td><td>${esc(str(C.date[i]))}</td>
         <td class="txt">${esc(str(C.purpose[i]))}</td><td class="addr">${esc(str(C.addr[i]))}</td><td>${esc(str(C.occ[i]))}</td>
@@ -559,7 +614,7 @@ function render(ms) {
   } else {
     const g = groups(i => C.org[i], i => ORG[C.org[i]][0]);
     body = `<table><tr><th>報告書の団体</th><th>区分</th><th class="n">件数</th><th class="n">金額の合計</th><th></th></tr>` +
-      g.slice(0, 500).map(x => `<tr><td>${link(ORG[x.k][2], x.label)}</td><td>${esc(ORG[x.k][1])}</td>
+      g.slice(0, 500).map(x => `<tr><td>${link(ORG[x.k][2], x.label)}${orgTag(ORG[x.k])}</td><td>${esc(ORG[x.k][1])}</td>
         <td class="n">${x.n.toLocaleString()}</td><td class="n">${yen(x.sum)}</td>
         <td><a class="go" data-org="${esc(x.label)}">この団体で絞る</a></td></tr>`).join('') + '</table>';
   }
@@ -573,12 +628,12 @@ function render(ms) {
 }
 
 function csv() {
-  const head = ['報告書の団体', '団体区分', '様式', '種類', '相手', '個人', '金額', '年月日', '目的', '住所', '職業', '備考',
+  const head = ['報告書の団体', '団体区分', '届出先', '様式', '種類', '相手', '個人', '金額', '年月日', '目的', '住所', '職業', '備考',
                 '小計で確認', 'PDF'];
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const lines = [head.map(q).join(',')];
   for (const i of sorted()) {
-    lines.push([ORG[C.org[i]][0], ORG[C.org[i]][1], 'その' + C.form[i], str(C.kind[i]), str(C.name[i]), C.person[i] ? '個人' : '',
+    lines.push([ORG[C.org[i]][0], ORG[C.org[i]][1], srcOf(ORG[C.org[i]]), 'その' + C.form[i], str(C.kind[i]), str(C.name[i]), C.person[i] ? '個人' : '',
                 C.amount[i] >= 0 ? C.amount[i] : '', str(C.date[i]), str(C.purpose[i]), str(C.addr[i]), str(C.occ[i]),
                 str(C.note[i]), C.sure[i] === 2 ? '再読' : C.sure[i] ? '済' : '要確認', G.docs[C.doc[i]] + '#page=' + C.page[i]].map(q).join(','));
   }
@@ -593,7 +648,7 @@ $('sGo').onclick = runSearch;
 function resetForm() {
   ['sQ', 'sOrg', 'sMin', 'sMax', 'sFrom', 'sTo'].forEach(id => $(id).value = '');
   document.querySelectorAll('#vSearch aside input[type=checkbox]').forEach(x => x.checked = x.closest('#sKinds, #sCats') !== null);
-  $('sPerson').value = 'all'; sNode = null; setNodeChip();
+  $('sPerson').value = 'all'; $('sSrc').value = 'all'; sNode = null; setNodeChip();
 }
 $('sReset').onclick = () => { resetForm(); runSearch(); };
 
@@ -604,9 +659,46 @@ function fromHash() {
   const idx = start ? keys.findIndex(k => k === norm(start)) : -1;
   if (idx >= 0) graphNode(idx);
 }
-window.addEventListener('hashchange', fromHash);
-fromHash();
-setTimeout(loadSearch, 50);
+window.addEventListener('hashchange', () => { if (G) fromHash(); });
+
+// Loading order: the page first, then 総務大臣届出分 (data.js, search.js: the search tab works from here),
+// then 都道府県分 (data_pref.js, search_pref.js) merged into both tabs. Plain <script> tags, so it also works
+// opened from disk (file://), where fetch() is not allowed.
+const loadScript = src => new Promise((ok, ng) => {
+  const s = document.createElement('script');
+  s.src = src; s.onload = () => { s.remove(); ok(); }; s.onerror = () => ng(src);
+  document.body.appendChild(s);
+});
+const setLoad = t => { $('loadMsg').textContent = t; };
+async function start() {
+  try {
+    setLoad('データを読み込んでいます…');
+    await loadScript('data.js');
+    initGraph(); fromHash();
+    if (current === 'vGraph') draw();
+    await loadScript('search.js');
+    S = window.SEARCH; window.SEARCH = null; C = S.cols; ORG = S.orgs;
+    // Open with every row listed (paged), so the page is not empty before the first search.
+    const run = pendingSearch || runSearch; pendingSearch = null; run();
+  } catch (src) {
+    setLoad(''); $('sMsg').textContent = `${src} を読み込めませんでした（index.html と同じフォルダにありますか）。`; return;
+  }
+  try {
+    setLoad('都道府県分を読み込んでいます…（総務大臣届出分は先に使えます）');
+    await loadScript('data_pref.js');
+    const m = mergeGraph(window.GRAPH_PREF); window.GRAPH_PREF = null;
+    await loadScript('search_pref.js');
+    const n = mergeSearch(window.SEARCH_PREF, m); window.SEARCH_PREF = null;
+    runSearch();
+    if (location.hash && !focus.length) fromHash();   // index.html#<a prefectural group>
+    setLoad(`都道府県分 ${n.toLocaleString()}行を加えました。`);
+    setTimeout(() => setLoad(''), 6000);
+    if (current === 'vGraph') draw(); else drawn = false;
+  } catch (src) {
+    setLoad(`都道府県分（${src}）を読み込めませんでした。総務大臣届出分だけを表示しています。`);
+  }
+}
+start();
 </script>
 </body>
 </html>
